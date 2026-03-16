@@ -7,7 +7,11 @@ const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const JWT_SECRET = 'your-secret-key-here';
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-here';
+
+// We'll attach a Socket.IO server to the HTTP server below
+const http = require('http');
+const { Server } = require('socket.io');
 
 // Middleware
 app.use(cors());
@@ -63,6 +67,18 @@ function initializeDatabase() {
       // Insert sample questions if table is empty
       insertSampleQuestions();
     }
+  });
+
+  db.run(`CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    userId INTEGER,
+    rating INTEGER NOT NULL,
+    comment TEXT,
+    features TEXT,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (userId) REFERENCES users (id)
+  )`, (err) => {
+    if (err) console.error('Error creating reviews table:', err);
   });
 }
 
@@ -218,6 +234,72 @@ app.post('/api/login', (req, res) => {
   });
 });
 
+// Login or register by full name (password = initials of name)
+app.post('/api/loginByName', async (req, res) => {
+  const { fullName, password } = req.body || {};
+  if (!fullName || !password) return res.status(400).json({ message: 'fullName and password required' });
+
+  // compute prefix: first 3 letters of name (letters only, lowercased)
+  const normalized = fullName.replace(/\s+/g, '').replace(/[^a-zA-Z]/g, '').toLowerCase();
+  const prefix = normalized.substring(0, 3);
+
+  // find user by fullName
+  db.get('SELECT * FROM users WHERE fullName = ?', [fullName], async (err, user) => {
+    if (err) return res.status(500).json({ message: 'Server error' });
+
+    // If user exists, verify password
+    if (user) {
+      try {
+        const isValid = await bcrypt.compare(password, user.password);
+        if (!isValid) return res.status(400).json({ message: 'Invalid credentials' });
+
+        const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '24h' });
+        return res.json({ token, user: { id: user.id, fullName: user.fullName, email: user.email, rollNumber: user.rollNumber, experience: user.experience } });
+      } catch (e) {
+        return res.status(500).json({ message: 'Server error' });
+      }
+    }
+
+    // If user does not exist, only allow registration when provided password equals first 3 letters
+    if (password.toLowerCase() !== prefix) {
+      return res.status(400).json({ message: 'Invalid credentials (for new users password must be first 3 letters of name)' });
+    }
+
+    // Create a fallback email (must be unique)
+    let baseEmail = fullName.replace(/\s+/g, '.').toLowerCase() + '@anon.local';
+    let emailToUse = baseEmail;
+    // ensure uniqueness
+    db.get('SELECT id FROM users WHERE email = ?', [emailToUse], async (err2, row) => {
+      if (err2) return res.status(500).json({ message: 'Server error' });
+      if (row) {
+        emailToUse = fullName.replace(/\s+/g, '.') .toLowerCase() + '.' + Date.now() + '@anon.local';
+      }
+
+      const hashedPassword = await bcrypt.hash(password, 10);
+      const rollNumber = 'ANON' + Math.floor(1000 + Math.random() * 9000);
+      const experience = 'Beginner';
+
+      db.run('INSERT INTO users (fullName, email, rollNumber, experience, password) VALUES (?, ?, ?, ?, ?)', [fullName, emailToUse, rollNumber, experience, hashedPassword], function(err3) {
+        if (err3) return res.status(500).json({ message: 'Error creating user' });
+        const userId = this.lastID;
+        const token = jwt.sign({ id: userId, email: emailToUse }, JWT_SECRET, { expiresIn: '24h' });
+        return res.json({ token, user: { id: userId, fullName, email: emailToUse, rollNumber, experience } });
+      });
+    });
+  });
+});
+
+// Stats endpoint: total users and total attempts
+app.get('/api/stats', (req, res) => {
+  db.get('SELECT COUNT(*) as users FROM users', (err, userRow) => {
+    if (err) return res.status(500).json({ message: 'Error fetching stats' });
+    db.get('SELECT COUNT(*) as attempts FROM quiz_attempts', (err2, attemptRow) => {
+      if (err2) return res.status(500).json({ message: 'Error fetching stats' });
+      res.json({ users: userRow.users || 0, attempts: attemptRow.attempts || 0 });
+    });
+  });
+});
+
 // Get questions by language
 app.get('/api/questions/:language', (req, res) => {
   const { language } = req.params;
@@ -242,7 +324,20 @@ app.post('/api/attempts', authenticateToken, (req, res) => {
       if (err) {
         return res.status(500).json({ message: 'Error saving attempt' });
       }
-      res.status(201).json({ message: 'Attempt saved successfully' });
+      // After saving, return success and broadcast leaderboard update
+      db.all(`
+        SELECT a.id, a.language, a.score, a.percentage, a.createdAt, u.fullName
+        FROM quiz_attempts a
+        JOIN users u ON a.userId = u.id
+        ORDER BY a.percentage DESC, a.createdAt ASC
+        LIMIT 10
+      `, [], (err2, rows) => {
+        if (!err2 && rows) {
+          try { io.emit('leaderboardUpdate', rows); } catch (e) { }
+          try { io.to(`lang:${language}`).emit('newAttempt', { language, score, percentage }); } catch(e) { }
+        }
+        res.status(201).json({ message: 'Attempt saved successfully' });
+      });
     }
   );
 });
@@ -285,7 +380,102 @@ app.get('/', (req, res) => {
 
 app.use('/vanilla', express.static(path.join(__dirname, '../frontend')));
 
-// Start server
-app.listen(PORT, () => {
+// Create HTTP server and attach Socket.IO
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: '*'
+  }
+});
+
+// In-memory participants per room (language)
+const participants = {};
+
+io.on('connection', (socket) => {
+  // Join a language room
+  socket.on('joinRoom', ({ language, username }) => {
+    const room = `lang:${language}`;
+    socket.join(room);
+
+    participants[room] = participants[room] || new Set();
+    participants[room].add(username || socket.id);
+
+    // Broadcast updated count
+    io.to(room).emit('participants', { language, count: participants[room].size });
+  });
+
+  socket.on('leaveRoom', ({ language, username }) => {
+    const room = `lang:${language}`;
+    socket.leave(room);
+    if (participants[room]) participants[room].delete(username || socket.id);
+    io.to(room).emit('participants', { language, count: participants[room] ? participants[room].size : 0 });
+  });
+
+  socket.on('disconnecting', () => {
+    // remove from all rooms
+    for (const room of socket.rooms) {
+      if (room.startsWith('lang:')) {
+        if (participants[room]) {
+          participants[room].delete(socket.id);
+          io.to(room).emit('participants', { language: room.replace('lang:', ''), count: participants[room].size });
+        }
+      }
+    }
+  });
+});
+
+// Leaderboard endpoint: top attempts by percentage
+app.get('/api/leaderboard', (req, res) => {
+  db.all(`
+    SELECT a.id, a.language, a.score, a.percentage, a.createdAt, u.fullName
+    FROM quiz_attempts a
+    JOIN users u ON a.userId = u.id
+    ORDER BY a.percentage DESC, a.createdAt ASC
+    LIMIT 10
+  `, [], (err, rows) => {
+    if (err) return res.status(500).json({ message: 'Error fetching leaderboard' });
+    res.json(rows);
+  });
+});
+
+// Save a review (anonymous allowed). If Authorization header present, associate with user.
+app.post('/api/reviews', (req, res) => {
+  const authHeader = req.headers['authorization'];
+  let token = null;
+  if (authHeader) token = authHeader.split(' ')[1];
+
+  let userId = null;
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET);
+      userId = decoded.id;
+    } catch (e) {
+      userId = null;
+    }
+  }
+
+  const { rating, comment, features } = req.body || {};
+  if (!rating || rating < 1 || rating > 5) return res.status(400).json({ message: 'Rating must be 1-5' });
+
+  db.run('INSERT INTO reviews (userId, rating, comment, features) VALUES (?, ?, ?, ?)', [userId, rating, comment || '', JSON.stringify(features || [])], function(err) {
+    if (err) return res.status(500).json({ message: 'Error saving review' });
+    const review = { id: this.lastID, userId, rating, comment, features: features || [], createdAt: new Date().toISOString() };
+    try { io.emit('newReview', review); } catch (e) {}
+    res.status(201).json({ message: 'Review saved', review });
+  });
+});
+
+// Get recent reviews
+app.get('/api/reviews', (req, res) => {
+  db.all('SELECT r.*, u.fullName FROM reviews r LEFT JOIN users u ON r.userId = u.id ORDER BY r.createdAt DESC LIMIT 50', [], (err, rows) => {
+    if (err) return res.status(500).json({ message: 'Error fetching reviews' });
+    // parse features
+    rows = rows.map(r => ({ ...r, features: r.features ? JSON.parse(r.features) : [] }));
+    res.json(rows);
+  });
+});
+
+// Start HTTP server (with Socket.IO)
+httpServer.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });

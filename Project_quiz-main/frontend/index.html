@@ -40,60 +40,46 @@
             <span class="stat-label">Attempts</span>
           </div>
         </div>
-        <button class="btn-primary btn-glow" id="btn-start-quiz">
+        <div style="display:flex;gap:12px;justify-content:center;margin-top:18px;">
+          <button class="btn-primary btn-glow" id="btn-start-quiz">
           Start Quiz
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-        </button>
+          </button>
+          <button class="btn-secondary" id="btn-open-login">Login</button>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- ========== SCREEN 2: USER FORM ========== -->
-  <section id="screen-user-form" class="screen">
+  <!-- ========== SCREEN: LOGIN (name-based) ========== -->
+  <section id="screen-login" class="screen">
     <div class="form-container">
-      <button class="btn-back" id="btn-back-to-landing">
+      <button class="btn-back" id="btn-back-to-landing-login">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         Back
       </button>
       <div class="form-card glass-card">
         <div class="form-header">
-          <h2 class="form-title">Enter Your Details</h2>
-          <p class="form-subtitle">Let's personalize your quiz experience</p>
+          <h2 class="form-title">Quick Login</h2>
+          <p class="form-subtitle">Enter your name. New users: password = first 3 letters of your name (e.g. anjum → anj).</p>
         </div>
-        <form id="user-form" novalidate>
+        <form id="login-form" novalidate>
           <div class="form-group">
-            <label for="fullName">Full Name</label>
-            <input type="text" id="fullName" placeholder="John Doe" required />
-            <span class="error-msg" id="err-fullName"></span>
+            <label for="login-fullName">Full Name</label>
+            <input type="text" id="login-fullName" placeholder="John Doe" required />
+            <span class="error-msg" id="err-login-fullName"></span>
           </div>
           <div class="form-group">
-            <label for="email">Email ID</label>
-            <input type="email" id="email" placeholder="john@example.com" required />
-            <span class="error-msg" id="err-email"></span>
+            <label for="login-password">Password (first 3 letters for new users)</label>
+            <input type="password" id="login-password" placeholder="anj" required />
+            <span class="error-msg" id="err-login-password"></span>
           </div>
-          <div class="form-group">
-            <label for="rollNumber">Roll Number / User ID</label>
-            <input type="text" id="rollNumber" placeholder="CS2024001" required />
-            <span class="error-msg" id="err-rollNumber"></span>
-          </div>
-          <div class="form-group">
-            <label for="experience">Experience Level</label>
-            <select id="experience" required>
-              <option value="">Select level...</option>
-              <option value="Beginner">Beginner</option>
-              <option value="Intermediate">Intermediate</option>
-              <option value="Advanced">Advanced</option>
-            </select>
-            <span class="error-msg" id="err-experience"></span>
-          </div>
-          <button type="submit" class="btn-primary btn-full">
-            Continue to Languages
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-          </button>
+          <button type="submit" class="btn-primary btn-full">Sign In</button>
         </form>
       </div>
     </div>
   </section>
+
 
   <!-- ========== SCREEN 3: LANGUAGE SELECT ========== -->
   <section id="screen-language" class="screen">
@@ -182,6 +168,38 @@
     </div>
   </section>
 
+  <!-- ========== REVIEW MODAL ========== -->
+  <div id="review-modal" class="modal" style="display:none;position:fixed;inset:0;align-items:center;justify-content:center;z-index:1000;">
+    <div class="form-card glass-card" style="width:480px;max-width:94%;padding:2rem;">
+      <h3 style="margin-bottom:0.25rem;">Rate this Quiz</h3>
+      <p style="color:var(--fg-dim);margin-bottom:1rem;">Tell us what you thought and what you'd like implemented.</p>
+      <div id="review-stars" style="display:flex;gap:8px;margin-bottom:12px;">
+        <button class="btn-star" data-value="1">☆</button>
+        <button class="btn-star" data-value="2">☆</button>
+        <button class="btn-star" data-value="3">☆</button>
+        <button class="btn-star" data-value="4">☆</button>
+        <button class="btn-star" data-value="5">☆</button>
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label for="review-comment">Comment (optional)</label>
+        <textarea id="review-comment" rows="4" style="width:100%;padding:10px;border-radius:8px;background:rgba(15,23,42,0.7);border:1px solid var(--border);color:var(--fg);"></textarea>
+      </div>
+      <div style="margin-bottom:12px;">
+        <div style="font-weight:600;margin-bottom:6px;color:var(--fg-dim);">Would you like these features?</div>
+        <label style="display:inline-block;margin-right:10px;"><input type="checkbox" value="more_questions"> More questions</label>
+        <label style="display:inline-block;margin-right:10px;"><input type="checkbox" value="explanations"> Detailed explanations</label>
+        <label style="display:inline-block;margin-right:10px;"><input type="checkbox" value="timer_options"> Timer options</label>
+        <label style="display:inline-block;margin-right:10px;"><input type="checkbox" value="multiplayer"> Multiplayer</label>
+        <label style="display:inline-block;margin-right:10px;"><input type="checkbox" value="leaderboard"> Live leaderboard</label>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+        <button id="review-skip" class="btn-secondary">Skip</button>
+        <button id="review-submit" class="btn-primary">Submit Review</button>
+      </div>
+      <div id="review-msg" style="margin-top:10px;color:var(--fg-dim);"></div>
+    </div>
+  </div>
+
   <!-- ========== SCREEN 6: ATTEMPT HISTORY ========== -->
   <section id="screen-history" class="screen">
     <div class="history-container">
@@ -192,6 +210,11 @@
       <div class="history-header">
         <h2 class="section-title">Attempt History</h2>
         <p class="section-subtitle">Your past quiz performances</p>
+        <p id="total-users" class="section-subtitle" style="margin-top:6px;color:var(--fg-dim);">Loading users...</p>
+        <div id="history-chart-wrap" style="margin-top:12px;display:flex;align-items:center;gap:12px;">
+          <div id="history-chart" style="width:320px;height:80px;"></div>
+          <div style="color:var(--fg-dim);font-size:0.95rem;">Trend: <span id="history-trend">—</span></div>
+        </div>
       </div>
       <div class="history-table-wrap glass-card" id="history-table-wrap">
         <table class="history-table" id="history-table">
@@ -220,6 +243,7 @@
   </section>
 
   <script src="js/questions.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

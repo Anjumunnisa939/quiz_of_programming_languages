@@ -9,9 +9,38 @@
   /* ---------- API CONFIGURATION ---------- */
   const API_BASE_URL = 'http://localhost:5000/api';
   let authToken = localStorage.getItem('authToken');
+  // Socket.IO for realtime features (participants, leaderboard)
+  var socket = null;
+  function initSocket() {
+    try {
+      socket = io();
+    } catch (e) {
+      console.warn('Socket.IO not available', e);
+      return;
+    }
+
+    socket.on('connect', () => {
+      console.log('Connected to realtime server');
+    });
+
+    socket.on('participants', ({ language, count }) => {
+      var el = document.querySelector('.lang-participants[data-lang="' + language + '"]');
+      if (el) el.textContent = count + (count === 1 ? ' participant' : ' participants');
+    });
+
+    socket.on('leaderboardUpdate', (rows) => {
+      console.log('Leaderboard update', rows);
+      // Could update a leaderboard UI here; for now we log.
+    });
+
+    socket.on('newAttempt', (data) => {
+      // Simple visual cue can be implemented here
+      console.log('New attempt in', data.language, data);
+    });
+  }
   
   /* ---------- STATE ---------- */
-  var currentScreen = "landing";
+  var currentScreen = "login";
   var userData = null;
   var selectedLang = null;
   var questions = [];
@@ -24,7 +53,7 @@
   /* ---------- DOM REFERENCES ---------- */
   var screens = {
     landing:  document.getElementById("screen-landing"),
-    userForm: document.getElementById("screen-user-form"),
+    login:    document.getElementById("screen-login"),
     language: document.getElementById("screen-language"),
     quiz:     document.getElementById("screen-quiz"),
     results:  document.getElementById("screen-results"),
@@ -48,12 +77,28 @@
 
     try {
       const response = await fetch(url, config);
-      const data = await response.json();
-      
-      if (!response.ok) {
-        throw new Error(data.message || 'API request failed');
+
+      // Try to parse JSON when content-type indicates JSON; otherwise fall back to text
+      const contentType = response.headers.get('content-type') || '';
+      let data = null;
+      if (contentType.includes('application/json')) {
+        try {
+          data = await response.json();
+        } catch (e) {
+          // malformed JSON
+          const txt = await response.text();
+          throw new Error(txt || 'Invalid JSON response from server');
+        }
+      } else {
+        data = await response.text();
       }
-      
+
+      if (!response.ok) {
+        // If data is an object with message, use it; otherwise use text
+        const msg = (data && data.message) ? data.message : (typeof data === 'string' ? data : 'API request failed');
+        throw new Error(msg);
+      }
+
       return data;
     } catch (error) {
       console.error('API Error:', error);
@@ -98,6 +143,16 @@
     return await apiRequest('/attempts');
   }
 
+  async function getStats() {
+    try {
+      return await apiRequest('/stats');
+    } catch (e) {
+      // fallback to anonymous fetch
+      const resp = await fetch(API_BASE_URL + '/stats');
+      return resp.json();
+    }
+  }
+
   /* ---------- AUTHENTICATION CHECK ---------- */
   function checkAuth() {
     if (authToken) {
@@ -112,10 +167,10 @@
           // Token invalid, clear it and show landing
           localStorage.removeItem('authToken');
           authToken = null;
-          showScreen("landing");
+          showScreen("login");
         });
     } else {
-      showScreen("landing");
+      showScreen("login");
     }
   }
 
@@ -126,7 +181,7 @@
     });
     var map = {
       "landing": "landing",
-      "user-form": "userForm",
+      "login": "login",
       "language": "language",
       "quiz": "quiz",
       "results": "results",
@@ -139,76 +194,53 @@
 
   /* ---------- LANDING ---------- */
   document.getElementById("btn-start-quiz").addEventListener("click", function () {
-    if (authToken) {
-      showScreen("language");
-      renderLanguageCards();
-    } else {
-      showScreen("user-form");
-    }
+    showScreen("language");
+    renderLanguageCards();
   });
 
-  /* ---------- USER FORM ---------- */
-  document.getElementById("btn-back-to-landing").addEventListener("click", function () {
-    showScreen("landing");
+  // Open login screen
+  document.getElementById('btn-open-login').addEventListener('click', function () {
+    showScreen('login');
   });
 
-  document.getElementById("user-form").addEventListener("submit", async function (e) {
-    e.preventDefault();
-    
-    var valid = true;
-    var name = document.getElementById("fullName").value.trim();
-    var email = document.getElementById("email").value.trim();
-    var roll = document.getElementById("rollNumber").value.trim();
-    var exp = document.getElementById("experience").value;
-    var password = document.getElementById("password").value.trim();
-
-    // Clear errors
-    ["fullName", "email", "rollNumber", "experience", "password"].forEach(function (id) {
-      const errorEl = document.getElementById("err-" + id);
-      const inputEl = document.getElementById(id);
-      if (errorEl) errorEl.textContent = "";
-      if (inputEl) inputEl.classList.remove("invalid");
-    });
-
-    if (!name) { setErr("fullName", "Name is required"); valid = false; }
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setErr("email", "Valid email required"); valid = false; }
-    if (!roll) { setErr("rollNumber", "Roll number is required"); valid = false; }
-    if (!exp) { setErr("experience", "Select experience level"); valid = false; }
-    if (!password || password.length < 6) { setErr("password", "Password must be at least 6 characters"); valid = false; }
-
-    if (!valid) return;
-
-    try {
-      // Try to login first
-      const loginData = await loginUser({ email, password });
-      userData = loginData.user;
-      showScreen("language");
-      renderLanguageCards();
-    } catch (error) {
-      // If login fails, try to register
-      try {
-        await registerUser({ fullName: name, email, rollNumber: roll, experience: exp, password });
-        // Then login
-        const loginData = await loginUser({ email, password });
-        userData = loginData.user;
-        showScreen("language");
-        renderLanguageCards();
-      } catch (registerError) {
-        setErr("email", registerError.message || "Registration failed");
-      }
-    }
-  });
-
-  function setErr(id, msg) {
-    const errorEl = document.getElementById("err-" + id);
-    const inputEl = document.getElementById(id);
-    if (errorEl) errorEl.textContent = msg;
-    if (inputEl) inputEl.classList.add("invalid");
-  }
+  /* ---------- USER FORM REMOVED ---------- */
 
   /* ---------- LANGUAGE SELECT ---------- */
   document.getElementById("btn-back-to-form").addEventListener("click", function () {
-    showScreen("user-form");
+    showScreen("landing");
+  });
+
+  document.getElementById('btn-back-to-landing-login').addEventListener('click', function () {
+    showScreen('landing');
+  });
+
+  // name-based login API helper
+  async function loginByName(payload) {
+    return await apiRequest('/loginByName', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  // Login form handler
+  document.getElementById('login-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const fullName = document.getElementById('login-fullName').value.trim();
+    const password = document.getElementById('login-password').value.trim();
+    if (!fullName) { document.getElementById('err-login-fullName').textContent = 'Name required'; return; }
+    if (!password) { document.getElementById('err-login-password').textContent = 'Password required'; return; }
+
+    try {
+      const data = await loginByName({ fullName, password });
+      authToken = data.token;
+      localStorage.setItem('authToken', authToken);
+      userData = data.user;
+      showScreen('language');
+      renderLanguageCards();
+    } catch (err) {
+      const msg = err.message || 'Login failed';
+      document.getElementById('err-login-password').textContent = msg;
+    }
   });
 
   async function renderLanguageCards() {
@@ -221,15 +253,22 @@
         var card = document.createElement("div");
         card.className = "lang-card";
         card.style.setProperty("--card-accent", lang.color);
+        card.dataset.lang = lang.id;
         card.innerHTML =
           '<div class="lang-icon" style="border-color:' + lang.color + ';color:' + lang.color + '">' + lang.icon + '</div>' +
           '<div class="lang-name">' + lang.name + '</div>' +
-          '<div class="lang-count">Quiz Available</div>';
+          '<div class="lang-count">Quiz Available</div>' +
+          '<div class="lang-participants" data-lang="' + lang.id + '" style="margin-top:8px;color:var(--fg-dim);font-size:0.9rem;">0 participants</div>';
         card.addEventListener("click", function () {
           startQuiz(lang.id, lang.name);
         });
         grid.appendChild(card);
       });
+
+      // Request server for any initial participant counts via socket
+      if (socket && socket.connected) {
+        // no-op: server will push updates for rooms when users join
+      }
     } catch (error) {
       console.error('Error loading languages:', error);
     }
@@ -257,6 +296,12 @@
       showScreen("quiz");
       renderQuestion();
       startTimer();
+
+      // Join realtime room for this language
+      try {
+        if (!socket) initSocket();
+        socket.emit('joinRoom', { language: langId, username: userData?.fullName || userData?.email || localStorage.getItem('authToken') || 'guest' });
+      } catch (e) { console.warn('Socket join failed', e); }
     } catch (error) {
       console.error('Error starting quiz:', error);
       alert('Failed to load quiz questions. Please try again.');
@@ -365,6 +410,11 @@
       console.error('Error saving attempt:', error);
     }
 
+    // Leave realtime room when finished
+    try {
+      if (socket) socket.emit('leaveRoom', { language: selectedLang.id, username: userData?.fullName || userData?.email || 'guest' });
+    } catch (e) {}
+
     showScreen("results");
 
     document.getElementById("score-percent").textContent = pct + "%";
@@ -385,7 +435,71 @@
     setTimeout(function () {
       ringFill.style.strokeDashoffset = offset;
     }, 100);
+
+    // Show review modal after short delay
+    setTimeout(function () {
+      openReviewModal();
+    }, 800);
   }
+
+  /* ---------- REVIEW MODAL HANDLERS ---------- */
+  var reviewState = { rating: 0 };
+
+  function openReviewModal() {
+    const modal = document.getElementById('review-modal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    // reset
+    reviewState.rating = 0;
+    updateStarUI();
+    document.getElementById('review-comment').value = '';
+    document.getElementById('review-msg').textContent = '';
+  }
+
+  function closeReviewModal() {
+    const modal = document.getElementById('review-modal');
+    if (!modal) return;
+    modal.style.display = 'none';
+  }
+
+  function updateStarUI() {
+    document.querySelectorAll('#review-stars .btn-star').forEach(function (btn) {
+      const v = Number(btn.dataset.value);
+      btn.textContent = (v <= reviewState.rating) ? '★' : '☆';
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.classList && e.target.classList.contains('btn-star')) {
+      reviewState.rating = Number(e.target.dataset.value) || 0;
+      updateStarUI();
+    }
+  });
+
+  document.getElementById('review-skip').addEventListener('click', function () {
+    closeReviewModal();
+  });
+
+  document.getElementById('review-submit').addEventListener('click', async function () {
+    const rating = reviewState.rating || 0;
+    const comment = document.getElementById('review-comment').value.trim();
+    const features = Array.from(document.querySelectorAll('#review-modal input[type=checkbox]:checked')).map(x => x.value);
+    if (!rating) {
+      document.getElementById('review-msg').textContent = 'Please select a rating (1-5)';
+      return;
+    }
+    document.getElementById('review-msg').textContent = 'Submitting...';
+    try {
+      await apiRequest('/reviews', {
+        method: 'POST',
+        body: JSON.stringify({ rating, comment, features })
+      });
+      document.getElementById('review-msg').textContent = 'Thanks for the feedback!';
+      setTimeout(closeReviewModal, 1000);
+    } catch (err) {
+      document.getElementById('review-msg').textContent = err.message || 'Failed to submit review';
+    }
+  });
 
   function ensureScoreGradient() {
     var svg = document.querySelector(".score-ring");
@@ -432,6 +546,12 @@
 
   async function renderHistory() {
     try {
+      // show total users
+      try {
+        const stats = await getStats();
+        const totalEl = document.getElementById('total-users');
+        if (totalEl) totalEl.textContent = (stats.users || 0) + ' total users';
+      } catch (e) { /* ignore */ }
       const attempts = await getAttempts();
       var tbody = document.getElementById("history-tbody");
       var tableWrap = document.getElementById("history-table-wrap");
@@ -474,20 +594,8 @@
   /* ---------- INIT ---------- */
   checkAuth();
 
-  // Add password field to form if it doesn't exist
-  if (!document.getElementById("password")) {
-    const form = document.getElementById("user-form");
-    const experienceGroup = form.querySelector('[for="experience"]').closest('.form-group');
-    
-    const passwordGroup = document.createElement("div");
-    passwordGroup.className = "form-group";
-    passwordGroup.innerHTML = `
-      <label for="password">Password</label>
-      <input type="password" id="password" placeholder="At least 6 characters" required />
-      <span class="error-msg" id="err-password"></span>
-    `;
-    
-    experienceGroup.after(passwordGroup);
-  }
+  // Initialize realtime socket
+  try { initSocket(); } catch (e) { console.warn('Socket init failed', e); }
+
 
 })();
